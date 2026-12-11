@@ -9,6 +9,7 @@ from email.utils import parseaddr
 from logging import DEBUG, Formatter, StreamHandler, getLogger, shutdown
 from smtplib import SMTP_SSL, SMTPException
 from socket import create_connection
+from time import sleep
 from typing import cast
 
 from alibabacloud_alidns20150109 import models as alidns_20150109_models
@@ -137,18 +138,25 @@ def test_dns(
         write_email(switched)
 
 
-def test_url(host_list: KeysView[str], port: int = 33890) -> dict[str, bool]:
+def test_host(host: str, port: int) -> bool:
+    try:
+        logger.info('%s - 开始。', host)
+        with create_connection((host, port), timeout=3):
+            logger.info('%s - 成功。', host)
+            return True
+    except OSError as e:
+        logger.warning('%s - %s: %s', host, type(e).__name__, e)
+        return False
+
+
+def test_hosts(host_list: KeysView[str], port: int = 33890) -> dict[str, bool]:
     host_status: dict[str, bool] = {}
     for host in host_list:
-        try:
-            logger.info('%s - 开始。', host)
-            with create_connection((host, port), timeout=3):
-                logger.info('%s - 成功。', host)
-                host_status[host] = True
-                continue
-        except OSError as e:
-            logger.warning('%s - %s: %s', host, type(e).__name__, e)
-            host_status[host] = False
+        if test_host(host, port):
+            host_status[host] = True
+            continue
+        sleep(2)
+        host_status[host] = test_host(host, port)
     return host_status
 
 
@@ -157,7 +165,7 @@ def main_handler(event: dict[str, str | int], context: dict[str, str | int]) -> 
     try:
         client = create_client()
         records_dict = list_record(client)
-        host_status = test_url(records_dict.keys())
+        host_status = test_hosts(records_dict.keys())
         test_dns(client, records_dict, host_status)
     except Exception:
         logger.exception('未知异常。')
