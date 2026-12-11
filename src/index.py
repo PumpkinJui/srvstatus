@@ -4,10 +4,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + '/..')
 
 from collections.abc import KeysView
-from email.mime.text import MIMEText
+from email.message import EmailMessage
 from email.utils import parseaddr
 from logging import DEBUG, Formatter, StreamHandler, getLogger, shutdown
-from smtplib import SMTP_SSL, SMTPException
+from smtplib import SMTP_SSL, SMTPException, SMTPResponseException
 from socket import create_connection
 from time import sleep
 from typing import cast
@@ -75,15 +75,27 @@ def set_status(client: Alidns20150109Client, record_id: str, status: str) -> Non
     logger.info('%s: %s', record_id, cast(str, resp.body.status))
 
 
-def write_email(content: dict[str, bool]) -> None:
-    mail_user_full = os.environ.get('MAIL_USER')
+def email_bootstrap() -> dict[str, str]:
+    mail_user = os.environ.get('MAIL_USER')
     mail_pass = os.environ.get('MAIL_PASS')
     recv_str = os.environ.get('MAIL_RECV')
-    if not (mail_user_full and mail_pass and recv_str):
+    if not (mail_user and mail_pass and recv_str):
         raise OSError('未找到可用邮箱！')
-    _, mail_user = parseaddr(mail_user_full)
-    recv_list: list[str] = recv_str.split(', ')
-    subject = '服务器连通性提示'
+    _, from_addr = parseaddr(mail_user)
+    email_info: dict[str, str] = {
+        'smtp_host': 'smtp.mx.cloudflare.net',
+        'login_name': 'api_token',
+        'mail_pass': mail_pass,
+        'from_addr': from_addr,
+        'from_full': mail_user,
+        'recv_str': recv_str,
+    }
+    return email_info
+
+
+def email_write(content: dict[str, bool]) -> None:
+    if not content:
+        return
     content_lt: list[str] = []
     for host, real_status in content.items():
         content_lt.append(f'{host}：当前在线' if real_status else f'{host}：当前离线')
@@ -94,30 +106,36 @@ def write_email(content: dict[str, bool]) -> None:
         f'{content_str}\n\n'
         '本邮件由定时拨测脚本自动发送，请勿回复\n'
     )
-    message = MIMEText(body, 'plain', 'utf-8')
-    message['From'] = mail_user_full
-    message['To'] = recv_str
-    message['Subject'] = subject
-    send_email(mail_user, mail_pass, recv_list, message)
+    email_send(body)
 
 
-def send_email(
-    mail_user: str, mail_pass: str, recv_list: list[str], message: MIMEText
-) -> None:
-    mail_host = 'smtp.126.com'
+def email_send(message_body: str) -> None:
+    email_info = email_bootstrap()
+    recv_list: list[str] = email_info['recv_str'].split(', ')
+    message = EmailMessage()
+    message.set_content(message_body)
+    message['From'] = email_info['from_full']
+    message['To'] = 'undisclosed-recipients:;'
+    message['Subject'] = '服务器连通性提示'
+    logger.info('开始发送邮件。')
     try:
-        smtp_object = SMTP_SSL(mail_host, 465)
-        _ = smtp_object.login(mail_user, mail_pass)
-        _ = smtp_object.sendmail(mail_user, recv_list, message.as_string())
+        with SMTP_SSL(email_info['smtp_host'], 465, timeout=3) as smtp_object:
+            _ = smtp_object.login(email_info['login_name'], email_info['mail_pass'])
+            _ = smtp_object.sendmail(
+                email_info['from_addr'], recv_list, message.as_string()
+            )
+            logger.info('邮件发送成功。')
+    except SMTPResponseException as e:
+        raise SMTPException('SMTP 响应码错误。') from e
     except SMTPException as e:
-        raise SMTPException('邮件发送失败！') from e
+        raise SMTPException('其他 SMTP 错误。') from e
 
 
 def test_dns(
     client: Alidns20150109Client,
     records_dict: dict[str, tuple[str, str]],
     host_status: dict[str, bool],
-) -> None:
+) -> dict[str, bool]:
     switched: dict[str, bool] = {}
     for host, (record_id, remote_status) in records_dict.items():
         local_status = host_status[host]
@@ -134,8 +152,7 @@ def test_dns(
         logger.warning('%s 拨测失败，而 DNS 状态为 %s。', host, remote_status)
         switched[host] = local_status
         set_status(client, record_id, 'Disable')
-    if switched:
-        write_email(switched)
+    return switched
 
 
 def test_host(host: str, port: int) -> bool:
@@ -166,7 +183,7 @@ def main_handler(event: dict[str, str | int], context: dict[str, str | int]) -> 
         client = create_client()
         records_dict = list_record(client)
         host_status = test_hosts(records_dict.keys())
-        test_dns(client, records_dict, host_status)
+        email_write(test_dns(client, records_dict, host_status))
     except Exception:
         logger.exception('未知异常。')
     finally:
