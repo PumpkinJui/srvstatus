@@ -93,9 +93,9 @@ def email_bootstrap() -> dict[str, str]:
     return email_info
 
 
-def email_write(content: dict[str, bool]) -> None:
+def email_write(content: dict[str, bool]) -> str:
     if not content:
-        return
+        return ''
     content_lt: list[str] = []
     for host, real_status in content.items():
         content_lt.append(f'{host}：当前在线' if real_status else f'{host}：当前离线')
@@ -106,23 +106,23 @@ def email_write(content: dict[str, bool]) -> None:
         f'{content_str}\n\n'
         '本邮件由定时拨测脚本自动发送，请勿回复\n'
     )
-    email_send(body)
+    return body
 
 
-def email_send(message_body: str) -> None:
+def email_send(msg_body: str) -> None:
     email_info = email_bootstrap()
     recv_list: list[str] = email_info['recv_str'].split(', ')
-    message = EmailMessage()
-    message.set_content(message_body)
-    message['From'] = email_info['from_full']
-    message['To'] = 'undisclosed-recipients:;'
-    message['Subject'] = '服务器连通性提示'
+    msg = EmailMessage()
+    msg.set_content(msg_body)
+    msg['From'] = email_info['from_full']
+    msg['To'] = 'undisclosed-recipients:;'
+    msg['Subject'] = '服务器连通性提示'
     logger.info('开始发送邮件。')
     try:
         with SMTP_SSL(email_info['smtp_host'], 465, timeout=3) as smtp_object:
             _ = smtp_object.login(email_info['login_name'], email_info['mail_pass'])
             _ = smtp_object.sendmail(
-                email_info['from_addr'], recv_list, message.as_string()
+                email_info['from_addr'], recv_list, msg.as_string()
             )
             logger.info('邮件发送成功。')
     except SMTPResponseException as e:
@@ -182,8 +182,23 @@ def main_handler(event: dict[str, str | int], context: dict[str, str | int]) -> 
     try:
         client = create_client()
         records_dict = list_record(client)
+        records_dict = {
+            'example.com': ('123456', 'ENABLE'),
+        }
         host_status = test_hosts(records_dict.keys())
-        email_write(test_dns(client, records_dict, host_status))
+        if True in host_status.values():
+            msg_body = email_write(test_dns(client, records_dict, host_status))
+        else:
+            host_str = '\n'.join(host_status.keys())
+            msg_body = (
+                # '这是一封测试邮件，下面的数据是模拟数据，并不代表真实情况。\n\n'
+                '监测到所有节点均不可用，请尽快进行排查。未修改 DNS 记录。\n\n'
+                '节点列表如下：\n'
+                f'{host_str}\n\n'
+                '本邮件由定时拨测脚本自动发送，请勿回复\n'
+            )
+        if msg_body:
+            email_send(msg_body)
     except Exception:
         logger.exception('未知异常。')
     finally:
