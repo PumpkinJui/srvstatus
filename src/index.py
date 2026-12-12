@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + '/..')
 from collections.abc import KeysView
 from email.message import EmailMessage
 from email.utils import parseaddr
-from logging import DEBUG, Formatter, StreamHandler, getLogger, shutdown
+from logging import WARNING, Formatter, StreamHandler, getLogger, shutdown
 from smtplib import SMTP_SSL, SMTPException, SMTPResponseException
 from socket import create_connection
 from time import sleep
@@ -162,7 +162,7 @@ def test_host(host: str, port: int) -> bool:
             logger.info('%s - 成功。', host)
             return True
     except OSError as e:
-        logger.warning('%s - %s: %s', host, type(e).__name__, e)
+        logger.warning('%s - %s', host, repr(e))
         return False
 
 
@@ -199,15 +199,22 @@ def main_handler(event: dict[str, str | int], context: dict[str, str | int]) -> 
             )
         if msg_body:
             email_send(msg_body)
-    except Exception:
+    except Exception as e:
         logger.exception('未知异常。')
+        msg_body = (
+            # '这是一封测试邮件，下面的数据是模拟数据，并不代表真实情况。\n\n'
+            '云函数运行中出现未知异常，请尽快进行排查。\n\n'
+            f'异常信息概要：{e!r}\n\n'
+            '本邮件由定时拨测脚本自动发送，请勿回复\n'
+        )
+        email_send(msg_body)
     finally:
         shutdown()
 
 
 logger = getLogger(__name__)
 logger.handlers.clear()
-logger.setLevel(DEBUG)
+logger.setLevel(WARNING)
 formatter = Formatter('[%(levelname)s] - %(asctime)s - %(message)s')
 stream_handler = StreamHandler()
 stream_handler.setFormatter(formatter)
