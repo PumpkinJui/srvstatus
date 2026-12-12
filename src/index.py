@@ -101,7 +101,6 @@ def email_write(content: dict[str, bool]) -> str:
         content_lt.append(f'{host}：当前在线' if real_status else f'{host}：当前离线')
     content_str = '\n'.join(content_lt)
     body = (
-        # '这是一封测试邮件，下面的数据是模拟数据，并不代表真实情况。\n\n'
         '监测到以下节点的 FRP 转发状态变化，DNS 记录已相应调整。\n\n'
         f'{content_str}\n\n'
         '本邮件由定时拨测脚本自动发送，请勿回复\n'
@@ -182,16 +181,12 @@ def main_handler(event: dict[str, str | int], context: dict[str, str | int]) -> 
     try:
         client = create_client()
         records_dict = list_record(client)
-        records_dict = {
-            'example.com': ('123456', 'ENABLE'),
-        }
         host_status = test_hosts(records_dict.keys())
         if True in host_status.values():
             msg_body = email_write(test_dns(client, records_dict, host_status))
         else:
             host_str = '\n'.join(host_status.keys())
             msg_body = (
-                # '这是一封测试邮件，下面的数据是模拟数据，并不代表真实情况。\n\n'
                 '监测到所有节点均不可用，请尽快进行排查。未修改 DNS 记录。\n\n'
                 '节点列表如下：\n'
                 f'{host_str}\n\n'
@@ -202,7 +197,6 @@ def main_handler(event: dict[str, str | int], context: dict[str, str | int]) -> 
     except Exception as e:
         logger.exception('未知异常。')
         msg_body = (
-            # '这是一封测试邮件，下面的数据是模拟数据，并不代表真实情况。\n\n'
             '云函数运行中出现未知异常，请尽快进行排查。\n\n'
             f'异常信息概要：{e!r}\n\n'
             '本邮件由定时拨测脚本自动发送，请勿回复\n'
